@@ -1,0 +1,171 @@
+{
+  "queen": {
+    "hp": 5,
+    "upkeep_per_30s": 2
+  },
+  "hatch_cost": {
+    "scout": 1,
+    "worker": 2,
+    "soldier": 3
+  },
+  "upkeep_per_30s": {
+    "scout": 0.5,
+    "worker": 1,
+    "soldier": 1.5
+  },
+  "hp": {
+    "scout": 4,
+    "worker": 2,
+    "soldier": 3
+  },
+  "lifespan_sec": 120,
+  "roles_locked_after_hatch": true,
+  "start": {
+    "auto_composition": {
+      "scout": 2,
+      "worker": 5,
+      "soldier": 3
+    },
+    "active_food": 30,
+    "reserve_food": 10,
+    "reserve_unlock_sec": 40,
+    "start_ages_sec": [
+      0,
+      30,
+      60,
+      90
+    ],
+    "ant_limit": 18,
+    "limit_per_incubator": 3
+  },
+  "incubation": {
+    "mature_sec": 40,
+    "max_queue": 4,
+    "cancellable": false,
+    "scout_hint_age_sec": 70
+  },
+  "exploration": {
+    "cooldown_sec": 12,
+    "trip_sec_min": 3,
+    "trip_sec_max": 5,
+    "directions": 4,
+    "table": [
+      {
+        "result": "food",
+        "stock": 40,
+        "chance_percent": 30,
+        "per_trip": 2
+      },
+      {
+        "result": "materials",
+        "stock": 20,
+        "chance_percent": 30,
+        "per_trip": 1
+      },
+      {
+        "result": "ambush",
+        "food": 20,
+        "chance_percent": 7,
+        "scout_hp_loss": 1
+      },
+      {
+        "result": "empty",
+        "chance_percent": 33
+      }
+    ],
+    "guarantee": "at least one of 4 directions is not empty",
+    "sources_do_not_restore": true,
+    "pheromone_base_sec": 20,
+    "worker_prolong_sec": 4
+  },
+  "economy": {
+    "worker_trip_sec": 8,
+    "food_per_trip": 2,
+    "materials_per_trip": 1,
+    "build": {
+      "workers": 3,
+      "duration_sec": 10
+    }
+  },
+  "grid": {
+    "size": 3,
+    "queen_cell": "center",
+    "entrance": "bottom-center"
+  },
+  "cameras": {
+    "incubator": {
+      "cost": 10,
+      "effect": "+3 ant limit",
+      "placement": "any"
+    },
+    "warehouse": {
+      "cost": 8,
+      "effect": "+20 max food and materials",
+      "placement": "any"
+    },
+    "barracks": {
+      "cost": 12,
+      "effect": "soldiers 50% faster, +20% damage, opens S-Dir",
+      "placement": "bottom row"
+    },
+    "pantry": {
+      "cost": 8,
+      "effect": "+15 food protected from theft",
+      "max_per_colony": 1
+    }
+  },
+  "threats": {
+    "first_min_sec": 45,
+    "first_min_resources": 20,
+    "beetle": {
+      "from_sec": 45,
+      "hp": 4,
+      "dps": 1,
+      "interval_sec": 60,
+      "kill_reward_food": 0
+    },
+    "rain": {
+      "from_sec": 90,
+      "speed_mult": 0.6,
+      "duration_sec": 15
+    },
+    "thieves": {
+      "from_sec": 150,
+      "steal_percent_min": 10,
+      "steal_percent_max": 20
+    },
+    "termites": {
+      "from_sec": 270,
+      "hp": 5,
+      "dps": 2,
+      "kill_reward_food": 5
+    }
+  },
+  "s_dir": {
+    "requires": "barracks",
+    "cooldown_sec": 15,
+    "ambush_chance_percent": 10,
+    "table": [
+      {
+        "result": "food",
+        "stock": 30,
+        "chance_percent": 20,
+        "per_trip": 2
+      },
+      {
+        "result": "empty",
+        "chance_percent": 80
+      }
+    ]
+  },
+  "starvation": {
+    "reset_button": true,
+    "auto_reset_delay_sec": 10,
+    "auto_priority": "most expensive"
+  },
+  "ui": {
+    "hint_before_death_sec": 20,
+    "threat_warning_sec_min": 5,
+    "threat_warning_sec_max": 8
+  }
+}
