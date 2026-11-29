@@ -5,14 +5,32 @@ extends Node2D
 const CELL_SIZE: float = 80.0
 const CELL_PADDING: float = 8.0
 
+# Период прокорма: расшифровка суффикса "per_30s" в ключах balance.json.
+const UPKEEP_PERIOD_SEC := 30.0
+# Единственный поддержанный вариант starvation.auto_priority.
+const STARVATION_PRIORITY_MOST_EXPENSIVE := "most expensive"
+
 var sectors: Array[ColorRect] = []
+var _ui: CanvasLayer
+
+# Накопитель до тика прокорма и отсчёт автосброса в голоде.
+var _upkeep_timer: float = 0.0
+var _starve_timer: float = 0.0
 
 
 func _ready() -> void:
 	visible = true
+	if Balance.starvation_auto_priority != STARVATION_PRIORITY_MOST_EXPENSIVE:
+		push_warning("M2: приоритет автосброса не поддержан: " + Balance.starvation_auto_priority)
 	print("Kolony: generating sector map...")
 	_generate_sector_map()
+	_build_ui()
 	print("Kolony: done, grid = ", Balance.grid_size)
+
+
+func _build_ui() -> void:
+	_ui = load("res://ui.gd").new()
+	add_child(_ui)
 
 
 func _generate_sector_map() -> void:
@@ -94,3 +112,67 @@ func _highlight_entrance(gs: int) -> void:
 	highlight.color = Color(1.0, 0.6, 0.0, 0.35)
 	add_child(highlight)
 	print("Kolony: entrance highlighted at (", entrance.x, ",", entrance.y, ")")
+
+
+# --- M2: прокорм и голод ---
+
+
+func _process(delta: float) -> void:
+	_tick_upkeep(delta)
+	_tick_starvation(delta)
+
+
+# Раз в UPKEEP_PERIOD_SEC: списываем еду на матку и всех муравьёв.
+# Сначала актив, остаток — из резерва. Не хватило — голод.
+func _tick_upkeep(delta: float) -> void:
+	_upkeep_timer += delta
+	if _upkeep_timer < UPKEEP_PERIOD_SEC:
+		return
+	_upkeep_timer -= UPKEEP_PERIOD_SEC
+
+	var need: float = Gamestate.upkeep_per_period()
+	# Снимок до списания — чтобы показать, откуда реально ушла еда на этом тике.
+	var before_active: float = Gamestate.active_food
+	var before_reserve: float = Gamestate.reserve_food
+	var paid: float = Gamestate.consume_food(need)
+	var took_active: float = before_active - Gamestate.active_food
+	var took_reserve: float = before_reserve - Gamestate.reserve_food
+	print("Kolony: upkeep t=%ds need=%.1f paid=%.1f (took active=%.1f reserve=%.1f) left active=%.1f reserve=%.1f" % [
+		int(Gamestate.elapsed_sec), need, paid, took_active, took_reserve,
+		Gamestate.active_food, Gamestate.reserve_food
+	])
+	if paid + Gamestate.CMP_EPSILON < need:
+		if not Gamestate.starving:
+			print("Kolony: STARVING entered — food is empty")
+		Gamestate.set_starving(true)
+	elif Gamestate.starving:
+		print("Kolony: STARVING exited — food restored")
+		Gamestate.set_starving(false)
+
+
+# В голоде — отсчёт автосброса. Сбросили муравья — отсчёт заново.
+func _tick_starvation(delta: float) -> void:
+	if not Gamestate.starving:
+		_starve_timer = 0.0
+		return
+	_starve_timer += delta
+	if _starve_timer < Balance.starvation_auto_reset_delay_sec:
+		return
+	_starve_timer = 0.0
+	_starvation_reset_one()
+
+
+# Вызов из UI (шаг 5): кнопка «Сбросить муравья».
+func starvation_reset_by_player() -> void:
+	_starve_timer = 0.0
+	_starvation_reset_one()
+
+
+func _starvation_reset_one() -> void:
+	var index: int = Gamestate.pick_most_expensive_ant()
+	if index < 0:
+		# Сбрасывать некого: голод длится до появления еды или Game Over (M5).
+		return
+	var role := String(Gamestate.ants[index]["role"])
+	print("Kolony: starvation reset — removed ant role=", role)
+	Gamestate.remove_ant(index)

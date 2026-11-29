@@ -1,0 +1,20 @@
+extends RefCounted
+# Все тексты UI в одном месте (KODA.md: чтобы потом легко переводить).
+class_name Texts
+
+const ACTIVE_FOOD_LABEL := "Активная еда"
+const RESERVE_FOOD_LABEL := "Резервная еда"
+const RESERVE_LOCKED := "Резерв откроется через %d сек"
+const RESERVE_UNLOCKED := "Резерв открыт"
+const STARVATION_RESET_BUTTON := "Сбросить муравья"
+const ROUND_TIME_LABEL := "Время"
+const ANTS_LABEL := "Муравьи"
+const RESERVE_LOCK_ICON := "🔒"
+const RESERVE_UNLOCK_ICON := "🔓"
+
+
+static func format_seconds(total_seconds: int) -> String:
+	@warning_ignore("integer_division")
+	var minutes: int = total_seconds / 60
+	var seconds: int = total_seconds % 60
+	return "%02d:%02d" % [minutes, seconds]
