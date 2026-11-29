@@ -18,6 +18,7 @@ config/icon="res://icon.svg"
 [autoload]
 
 Balance="*res://balance.gd"
+Gamestate="*res://game_state.gd"
 
 [display]
 
