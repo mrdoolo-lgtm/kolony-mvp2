@@ -12,6 +12,18 @@ const ANTS_LABEL := "Муравьи"
 const RESERVE_LOCK_ICON := "🔒"
 const RESERVE_UNLOCK_ICON := "🔓"
 
+# Разведка (M3).
+const EXPLORATION_TITLE := "Разведка"
+const EXPLORATION_READY := "Готово к разведке"
+const EXPLORATION_IN_TRIP := "Разведчик в пути: %s"
+const EXPLORATION_COOLDOWN := "Кулдаун: %d сек"
+const DIRECTION_NAMES := {
+	"north": "Север",
+	"east": "Восток",
+	"south": "Юг",
+	"west": "Запад",
+}
+
 
 static func format_seconds(total_seconds: int) -> String:
 	@warning_ignore("integer_division")

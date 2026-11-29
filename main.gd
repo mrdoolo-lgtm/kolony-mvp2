@@ -17,6 +17,10 @@ var _ui: CanvasLayer
 var _upkeep_timer: float = 0.0
 var _starve_timer: float = 0.0
 
+# Узлы троп (M3). Данные — в Gamestate.trails, здесь только визуальные узлы.
+# Тип не указан намеренно: элементы — узлы trail.gd, нужен вызов is_expired().
+var _trail_nodes: Array = []
+
 
 func _ready() -> void:
 	visible = true
@@ -25,6 +29,7 @@ func _ready() -> void:
 	print("Kolony: generating sector map...")
 	_generate_sector_map()
 	_build_ui()
+	_bind_exploration()
 	print("Kolony: done, grid = ", Balance.grid_size)
 
 
@@ -120,6 +125,7 @@ func _highlight_entrance(gs: int) -> void:
 func _process(delta: float) -> void:
 	_tick_upkeep(delta)
 	_tick_starvation(delta)
+	_tick_trails(delta)
 
 
 # Раз в UPKEEP_PERIOD_SEC: списываем еду на матку и всех муравьёв.
@@ -176,3 +182,79 @@ func _starvation_reset_one() -> void:
 	var role := String(Gamestate.ants[index]["role"])
 	print("Kolony: starvation reset — removed ant role=", role)
 	Gamestate.remove_ant(index)
+
+
+# --- M3: разведка и тропы ---
+
+
+func _bind_exploration() -> void:
+	Gamestate.exploration_completed.connect(_on_exploration_completed)
+	Gamestate.trail_created.connect(_on_trail_created)
+
+
+# Разведка вернулась: источник есть только у исходов со stock > 0.
+# AMBUSH-POLICY: «пусто» и «засада» тропу не создают.
+func _on_exploration_completed(result: String, direction: String) -> void:
+	if not _result_has_source(result):
+		print("Kolony: no trail for result=%s dir=%s" % [result, direction])
+		return
+	Gamestate.create_trail(direction, result)
+
+
+func _result_has_source(result: String) -> bool:
+	for entry in Balance.exploration_table:
+		if String(entry.get("result")) == result:
+			return int(entry.get("stock", 0)) > 0
+	return false
+
+
+# Тропа создана в GameState — поднимаем визуальный узел.
+func _on_trail_created(direction: String, result: String) -> void:
+	if Gamestate.trails.is_empty():
+		return
+	var trail_data: Dictionary = Gamestate.trails[Gamestate.trails.size() - 1]
+	var node = load("res://trail.gd").new()
+	add_child(node)
+	node.setup(trail_data, _map_center(), _trail_length())
+	_trail_nodes.append(node)
+	print("Kolony: trail node spawned — dir=%s result=%s length=%.1f trails=%d" % [
+		direction, result, _trail_length(), _trail_nodes.size()
+	])
+
+
+func _map_center() -> Vector2:
+	return get_viewport_rect().size * 0.5
+
+
+# Тропа идёт от центра сетки до её края.
+func _trail_length() -> float:
+	return (Balance.grid_size * CELL_SIZE) / 2.0
+
+
+# Феромон тает по времени; погасшие тропы убираем целиком.
+func _tick_trails(delta: float) -> void:
+	if Gamestate.trails.is_empty():
+		return
+	for trail in Gamestate.trails:
+		trail["pheromone"] = float(trail.get("pheromone", 0.0)) - delta
+	_cleanup_expired_trails()
+
+
+# Уборка: узел сам сообщает, что погас (is_expired в trail.gd).
+func _cleanup_expired_trails() -> void:
+	for i in range(_trail_nodes.size() - 1, -1, -1):
+		var node = _trail_nodes[i]
+		if not node.is_expired():
+			continue
+		_remove_trail_data(node.data)
+		node.queue_free()
+		_trail_nodes.remove_at(i)
+		print("Kolony: trail expired — node removed, trails left=%d" % Gamestate.trails.size())
+
+
+# Удаление по идентичности словаря, а не по равенству содержимого.
+func _remove_trail_data(target: Dictionary) -> void:
+	for i in range(Gamestate.trails.size() - 1, -1, -1):
+		if is_same(Gamestate.trails[i], target):
+			Gamestate.trails.remove_at(i)
+			return

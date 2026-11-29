@@ -1,5 +1,5 @@
 extends CanvasLayer
-# HUD M2: еда, резерв (замок/отсчёт), голод/кнопка сброса, таймер раунда.
+# HUD: еда, резерв (замок/отсчёт), голод/кнопка сброса, таймер, разведка.
 # Строится программно, main.tscn не трогаем.
 
 const UI_MARGIN := 16.0
@@ -19,6 +19,10 @@ var _ants_label: Label
 var _reset_button: Button
 var _pulse_time: float = 0.0
 
+# Разведка (M3): кнопки по направлениям и подпись статуса.
+var _explore_buttons: Dictionary = {}
+var _explore_status_label: Label
+
 
 func _ready() -> void:
 	layer = 10
@@ -31,6 +35,7 @@ func _process(delta: float) -> void:
 	_update_time_label()
 	_update_reserve_lock_label()
 	_update_reset_button_pulse(delta)
+	_update_exploration_ui()
 
 
 func _build_ui() -> void:
@@ -68,6 +73,43 @@ func _build_ui() -> void:
 	_reset_button.custom_minimum_size = Vector2(BAR_WIDTH, 0.0)
 	_reset_button.pressed.connect(_on_reset_pressed)
 	vbox.add_child(_reset_button)
+
+	_build_exploration_panel()
+
+
+# Панель разведки — справа сверху, сетка 2×2 по направлениям.
+func _build_exploration_panel() -> void:
+	var panel := PanelContainer.new()
+	panel.anchor_left = 1.0
+	panel.anchor_right = 1.0
+	panel.offset_left = -UI_MARGIN - BAR_WIDTH - UI_MARGIN
+	panel.offset_right = -UI_MARGIN
+	panel.offset_top = UI_MARGIN
+	add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", int(PANEL_GAP))
+	panel.add_child(vbox)
+
+	vbox.add_child(_make_label(Texts.EXPLORATION_TITLE))
+
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", int(PANEL_GAP))
+	grid.add_theme_constant_override("v_separation", int(PANEL_GAP))
+	vbox.add_child(grid)
+
+	# Порядок и количество направлений — из GameState, не из литералов UI.
+	for direction in Gamestate.DIRECTIONS:
+		var button := Button.new()
+		button.text = String(Texts.DIRECTION_NAMES.get(direction, direction))
+		button.custom_minimum_size = Vector2(BAR_WIDTH * 0.5 - PANEL_GAP, 0.0)
+		button.pressed.connect(_on_explore_pressed.bind(direction))
+		grid.add_child(button)
+		_explore_buttons[direction] = button
+
+	_explore_status_label = _make_label(Texts.EXPLORATION_READY)
+	vbox.add_child(_explore_status_label)
 
 
 func _make_label(text: String) -> Label:
@@ -173,3 +215,32 @@ func _on_reset_pressed() -> void:
 		main_node.starvation_reset_by_player()
 	else:
 		push_warning("UI: у current_scene нет starvation_reset_by_player()")
+
+
+# --- разведка (M3) ---
+
+
+func _on_explore_pressed(direction: String) -> void:
+	if not Gamestate.start_exploration(direction):
+		print("UI: exploration blocked — dir=%s (busy or cooldown)" % direction)
+
+
+# Кнопки гаснут на время рейса и кулдауна; подпись показывает остаток.
+func _update_exploration_ui() -> void:
+	var busy: bool = Gamestate.is_exploring
+	var cooldown_left: float = Gamestate.cooldown_until_sec - Gamestate.elapsed_sec
+	var blocked: bool = busy or cooldown_left > 0.0
+
+	for direction in _explore_buttons:
+		var button: Button = _explore_buttons[direction]
+		button.disabled = blocked
+
+	if busy:
+		var dir_name := String(Texts.DIRECTION_NAMES.get(
+			Gamestate.exploring_direction, Gamestate.exploring_direction
+		))
+		_explore_status_label.text = Texts.EXPLORATION_IN_TRIP % dir_name
+	elif cooldown_left > 0.0:
+		_explore_status_label.text = Texts.EXPLORATION_COOLDOWN % int(ceilf(cooldown_left))
+	else:
+		_explore_status_label.text = Texts.EXPLORATION_READY

@@ -114,6 +114,59 @@ var starvation_auto_priority: String:
 		return String(_section("starvation").get("auto_priority", "most expensive"))
 
 
+# --- разведка (M3) ---
+
+# Кулдаун между запусками разведки.
+var exploration_cooldown_sec: float:
+	get:
+		return float(_section("exploration").get("cooldown_sec", 0.0))
+
+
+# Длительность рейса разведчика: минимум и максимум из конфига.
+var exploration_trip_sec_min: float:
+	get:
+		return float(_section("exploration").get("trip_sec_min", 0.0))
+
+
+var exploration_trip_sec_max: float:
+	get:
+		return float(_section("exploration").get("trip_sec_max", 0.0))
+
+
+# Количество направлений разведки (равно количеству кнопок в UI).
+var exploration_directions: int:
+	get:
+		return int(_section("exploration").get("directions", 0))
+
+
+# Таблица результатов разведки: Array[Dictionary], ключи result/chance_percent/per_trip/food/scout_hp_loss.
+# Читается напрямую, без парсинга — таблица остаётся в JSON.
+var exploration_table: Array:
+	get:
+		var raw: Variant = _section("exploration").get("table", [])
+		if raw is Array:
+			return raw
+		return []
+
+
+# Базовый таймер феромона, пока рабочий не продлевает тропу.
+var exploration_pheromone_base_sec: float:
+	get:
+		return float(_section("exploration").get("pheromone_base_sec", 0.0))
+
+
+# Сколько секунд добавляет рабочий при проходе по тропе.
+var exploration_worker_prolong_sec: float:
+	get:
+		return float(_section("exploration").get("worker_prolong_sec", 0.0))
+
+
+# Источники не восстанавливаются: true — тропа гаснет навсегда после исчерпания стока.
+var exploration_sources_do_not_restore: bool:
+	get:
+		return bool(_section("exploration").get("sources_do_not_restore", false))
+
+
 func _section(section_name: String) -> Dictionary:
 	var raw: Variant = data.get(section_name)
 	if raw is Dictionary:

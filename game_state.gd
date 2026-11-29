@@ -8,6 +8,11 @@ signal starving_changed(is_starving: bool)
 signal ants_changed
 signal ant_removed(role: String)
 
+# Разведка (M3).
+signal exploration_started(direction: String)
+signal exploration_completed(result: String, direction: String)
+signal trail_created(direction: String, result: String)
+
 const CMP_EPSILON := 0.0001
 const ROLE_SCOUT := "scout"
 const ROLE_WORKER := "worker"
@@ -15,6 +20,16 @@ const ROLE_SOLDIER := "soldier"
 
 # Порядок обхода ролей при стартовой генерации и при разборе состава.
 const ROLES: Array[String] = [ROLE_SCOUT, ROLE_WORKER, ROLE_SOLDIER]
+
+# Направления разведки (соответствуют кнопкам UI: Север, Восток, Юг, Запад).
+const DIR_NORTH := "north"
+const DIR_EAST  := "east"
+const DIR_SOUTH := "south"
+const DIR_WEST  := "west"
+const DIRECTIONS: Array[String] = [DIR_NORTH, DIR_EAST, DIR_SOUTH, DIR_WEST]
+
+# Окно гарантии: из 4 разведок подряд минимум одна не «пусто».
+const GUARANTEE_WINDOW_TRIPS := 4
 
 var elapsed_sec: float = 0.0
 var active_food: float = 0.0
@@ -24,6 +39,23 @@ var starving: bool = false
 
 # Муравей = { "role": String, "age_sec": float, "hp": float }.
 var ants: Array[Dictionary] = []
+
+# --- состояние разведки ---
+# is_exploring == true: разведчик в рейсе, возвращение на trip_end_sec.
+var is_exploring: bool = false
+var exploring_direction: String = ""
+var trip_start_sec: float = 0.0
+var trip_end_sec: float = 0.0
+var cooldown_until_sec: float = 0.0
+
+# --- тропы ---
+# Позиция = направление, откуда пришла разведка.
+# { "position": String, "source": String, "pheromone": float, "stock": int }
+var trails: Array[Dictionary] = []
+
+# --- гарантия «из 4 разведок минимум одна не пусто» ---
+# Счётчик пустых подряд; при >= 3 исключаем «пусто» из пула.
+var empty_streak: int = 0
 
 
 func _ready() -> void:
@@ -43,6 +75,15 @@ func reset() -> void:
 	starving_changed.emit(starving)
 	ants_changed.emit()
 
+	# Разведка (M3).
+	is_exploring = false
+	exploring_direction = ""
+	trip_start_sec = 0.0
+	trip_end_sec = 0.0
+	cooldown_until_sec = 0.0
+	trails.clear()
+	empty_streak = 0
+
 
 func _process(delta: float) -> void:
 	elapsed_sec += delta
@@ -53,6 +94,14 @@ func _process(delta: float) -> void:
 	if not reserve_unlocked and elapsed_sec >= Balance.reserve_unlock_sec:
 		reserve_unlocked = true
 		reserve_unlocked_changed.emit()
+
+	# Тик рейса разведки: завершение, если время вышло.
+	if is_exploring and elapsed_sec >= trip_end_sec:
+		_complete_exploration()
+
+	# Тик кулдауна разведки.
+	if cooldown_until_sec > 0.0 and elapsed_sec >= cooldown_until_sec:
+		cooldown_until_sec = 0.0
 
 
 # Стартовый состав из balance.json, возраст рассредоточен по start_ages_sec.
@@ -134,3 +183,133 @@ func remove_ant(index: int) -> void:
 	ants.remove_at(index)
 	ant_removed.emit(role)
 	ants_changed.emit()
+
+
+# --- разведка (M3) ---
+
+
+# Запуск разведки по направлению. Проверяет кулдаун и текущий рейс.
+# Возвращает true — стартовал, false — нельзя (кулдаун или уже летит).
+func start_exploration(direction: String) -> bool:
+	if is_exploring:
+		return false
+	if elapsed_sec < cooldown_until_sec:
+		return false
+
+	is_exploring = true
+	exploring_direction = direction
+	trip_start_sec = elapsed_sec
+	# Длительность рейса — из конфига, случайная в диапазоне.
+	var trip_sec: float = randf_range(Balance.exploration_trip_sec_min, Balance.exploration_trip_sec_max)
+	trip_end_sec = trip_start_sec + trip_sec
+	cooldown_until_sec = elapsed_sec + Balance.exploration_cooldown_sec
+
+	print("Kolony: exploration started — dir=%s trip=%.1fs cooldown=%.1fs" % [
+		direction, trip_sec, Balance.exploration_cooldown_sec
+	])
+	exploration_started.emit(direction)
+	return true
+
+
+# Бросок по таблице шансов из balance.json.
+# Гарантирует: из 4 разведок подряд минимум одна не «пусто».
+# Парсинг таблицы — здесь, в game_state.gd.
+func _roll_exploration() -> String:
+	var table: Array = Balance.exploration_table
+	# Кумулятивная сумма шансов.
+	var total_chance: int = 0
+	for entry in table:
+		total_chance += int(entry.get("chance_percent", 0))
+
+	var roll: int = randi() % total_chance
+	var accumulator: int = 0
+
+	# Если гарантия сработала — исключаем «пусто» из пула.
+	if empty_streak >= GUARANTEE_WINDOW_TRIPS - 1:
+		# Пересчитываем пул без «empty».
+		var filtered_total: int = 0
+		for entry in table:
+			if String(entry.get("result")) != "empty":
+				filtered_total += int(entry.get("chance_percent", 0))
+
+		if filtered_total > 0:
+			var filtered_roll: int = randi() % filtered_total
+			var filtered_acc: int = 0
+			for entry in table:
+				if String(entry.get("result")) == "empty":
+					continue
+				var chance: int = int(entry.get("chance_percent", 0))
+				if filtered_roll < filtered_acc + chance:
+					var result: String = String(entry.get("result"))
+					print("Kolony: exploration guarantee — empty forbidden (streak=%d), rolled=%s" % [empty_streak, result])
+					return result
+
+	# Обычный бросок по полному пулу.
+	for entry in table:
+		var chance: int = int(entry.get("chance_percent", 0))
+		accumulator += chance
+		if roll < accumulator:
+			return String(entry.get("result"))
+
+	# Фолбэк: первое не-пустое, если бросок попал за пределы (защита от float-ошибок).
+	for entry in table:
+		if String(entry.get("result")) != "empty":
+			return String(entry.get("result"))
+	return "empty"
+
+
+# Завершение рейса: бросок, применение результата, обновление гарантии.
+func _complete_exploration() -> void:
+	var result: String = _roll_exploration()
+	print("Kolony: exploration completed — dir=%s result=%s" % [exploring_direction, result])
+
+	# Обновление счётчика гарантии.
+	if result == "empty":
+		empty_streak += 1
+	else:
+		empty_streak = 0
+
+	is_exploring = false
+	exploration_completed.emit(result, exploring_direction)
+
+	# Применение результата.
+	if result == "food":
+		for entry in Balance.exploration_table:
+			if String(entry.get("result")) == "food":
+				var per_trip: int = int(entry.get("per_trip", 0))
+				active_food += per_trip
+				food_changed.emit()
+				break
+	elif result == "materials":
+		# Находка материалов (пока не используется в MVP).
+		pass
+	elif result == "ambush":
+		# Засада: потеря еды через consume_food, дефицит по правилам прокорма.
+		for entry in Balance.exploration_table:
+			if String(entry.get("result")) == "ambush":
+				var food_loss: int = int(entry.get("food", 0))
+				consume_food(food_loss)
+				print("Kolony: ambush — lost %d food via consume_food" % food_loss)
+				break
+	# «empty» — ничего не происходит.
+
+
+# Создание тропы по результату разведки.
+# Вызывается из main.gd после создания источника на секторе.
+func create_trail(direction: String, result: String) -> void:
+	var trail: Dictionary = {
+		"position": direction,
+		"source": result,
+		"pheromone": Balance.exploration_pheromone_base_sec,
+		"stock": 0,
+	}
+
+	# Заполняем stock из таблицы результатов.
+	for entry in Balance.exploration_table:
+		if String(entry.get("result")) == result:
+			trail["stock"] = int(entry.get("stock", 0))
+			break
+
+	trails.append(trail)
+	print("Kolony: trail created — dir=%s result=%s stock=%d" % [direction, result, trail["stock"]])
+	trail_created.emit(direction, result)
