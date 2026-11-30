@@ -167,6 +167,40 @@ var exploration_sources_do_not_restore: bool:
 		return bool(_section("exploration").get("sources_do_not_restore", false))
 
 
+# --- экономика (M4: сбор) ---
+
+# Длительность рейса рабочего.
+var economy_worker_trip_sec: float:
+	get:
+		return float(_section("economy").get("worker_trip_sec", 0.0))
+
+
+# Еда за рейс рабочего.
+var economy_food_per_trip: int:
+	get:
+		return int(_section("economy").get("food_per_trip", 0))
+
+
+# Материалы за рейс рабочего.
+var economy_materials_per_trip: int:
+	get:
+		return int(_section("economy").get("materials_per_trip", 0))
+
+
+# --- старение (M4) ---
+
+# Максимальный возраст муравья (в корне balance.json).
+var lifespan_sec: float:
+	get:
+		return float(data.get("lifespan_sec", 0.0))
+
+
+# За сколько секунд до смерти показывать подсказку (в секции ui).
+var hint_before_death_sec: float:
+	get:
+		return float(_section("ui").get("hint_before_death_sec", 0.0))
+
+
 func _section(section_name: String) -> Dictionary:
 	var raw: Variant = data.get(section_name)
 	if raw is Dictionary:

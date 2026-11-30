@@ -13,6 +13,10 @@ signal exploration_started(direction: String)
 signal exploration_completed(result: String, direction: String)
 signal trail_created(direction: String, result: String)
 
+# Старение (M4). ant_died — смерть от возраста; ant_removed — сброс при голоде.
+signal ant_died(role: String)
+signal ant_aging(role: String)
+
 const CMP_EPSILON := 0.0001
 const ROLE_SCOUT := "scout"
 const ROLE_WORKER := "worker"
@@ -31,13 +35,19 @@ const DIRECTIONS: Array[String] = [DIR_NORTH, DIR_EAST, DIR_SOUTH, DIR_WEST]
 # Окно гарантии: из 4 разведок подряд минимум одна не «пусто».
 const GUARANTEE_WINDOW_TRIPS := 4
 
+# Состояния рабочего для сбора (M4).
+const ANT_STATE_IDLE := "idle"
+const ANT_STATE_TRIP := "trip"
+
 var elapsed_sec: float = 0.0
 var active_food: float = 0.0
 var reserve_food: float = 0.0
 var reserve_unlocked: bool = false
 var starving: bool = false
 
-# Муравей = { "role": String, "age_sec": float, "hp": float }.
+# Муравей = { "role": String, "age_sec": float, "hp": float,
+#             "state": "idle"/"trip", "trip_trail": Dictionary|null,
+#             "trip_end_sec": float, "aging_warned": bool }.
 var ants: Array[Dictionary] = []
 
 # --- состояние разведки ---
@@ -87,8 +97,7 @@ func reset() -> void:
 
 func _process(delta: float) -> void:
 	elapsed_sec += delta
-	for ant in ants:
-		ant["age_sec"] = float(ant["age_sec"]) + delta
+	_tick_aging(delta)
 
 	# Резерв открывается по времени; на прокорм он тратится и до разблокировки.
 	if not reserve_unlocked and elapsed_sec >= Balance.reserve_unlock_sec:
@@ -119,6 +128,10 @@ func _spawn_start_ants() -> void:
 				"role": role,
 				"age_sec": age,
 				"hp": float(Balance.hp_per_role.get(role, 0.0)),
+				"state": ANT_STATE_IDLE,
+				"trip_trail": null,
+				"trip_end_sec": 0.0,
+				"aging_warned": false,
 			})
 			age_index += 1
 
@@ -313,3 +326,37 @@ func create_trail(direction: String, result: String) -> void:
 	trails.append(trail)
 	print("Kolony: trail created — dir=%s result=%s stock=%d" % [direction, result, trail["stock"]])
 	trail_created.emit(direction, result)
+
+
+# --- старение (M4) ---
+
+
+# Тик возраста: инкремент всегда, но смерть/подсказка — только если lifespan задан.
+# При lifespan <= 0 (нулевой/повреждённый конфиг) старение выключено, колония живёт.
+func _tick_aging(delta: float) -> void:
+	var lifespan: float = Balance.lifespan_sec
+	var hint: float = Balance.hint_before_death_sec
+
+	# Обратный проход: удаление не сдвигает ещё не пройденные индексы.
+	for i in range(ants.size() - 1, -1, -1):
+		var ant: Dictionary = ants[i]
+		ant["age_sec"] = float(ant["age_sec"]) + delta
+
+		if lifespan <= 0.0:
+			continue
+
+		var age: float = float(ant["age_sec"])
+		var role := String(ant["role"])
+
+		if age >= lifespan:
+			ants.remove_at(i)
+			print("Kolony: ant died of old age — role=%s age=%.1f" % [role, age])
+			ant_died.emit(role)
+			ants_changed.emit()
+			continue
+
+		# Подсказка за hint сек до смерти — один раз на муравья.
+		if hint > 0.0 and not bool(ant.get("aging_warned", false)) and age >= lifespan - hint:
+			ant["aging_warned"] = true
+			print("Kolony: ant aging — role=%s age=%.1f, dies in %.1fs" % [role, age, lifespan - age])
+			ant_aging.emit(role)
