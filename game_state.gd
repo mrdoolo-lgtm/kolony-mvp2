@@ -517,9 +517,11 @@ func request_incubation(role: String, count: int) -> bool:
 		return false
 
 	var cost: int = int(Balance.hatch_cost.get(role, 0)) * count
-	if not can_pay(cost):
-		print("Kolony: incubation refused — need %d food, active=%.1f reserve=%.1f" % [
-			cost, active_food, reserve_food
+	# Вылуп оплачивается из активной еды; резерв — только после разблокировки (ТЗ M2).
+	var available: float = active_food + (reserve_food if reserve_unlocked else 0.0)
+	if available < float(cost):
+		print("Kolony: incubation refused — need %d food, active=%.1f reserve=%.1f unlocked=%s" % [
+			cost, active_food, reserve_food, str(reserve_unlocked)
 		])
 		return false
 
