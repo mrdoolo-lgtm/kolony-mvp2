@@ -39,12 +39,17 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 
 
-# Тропа погасла: феромон исчерпан.
+# Тропа погасла: феромон исчерпан, либо сток пуст и источники не восстанавливаются.
 # main.gd по этому признаку удаляет запись из Gamestate.trails и сам узел.
 func is_expired() -> bool:
 	if data.is_empty():
 		return true
-	return float(data.get("pheromone", 0.0)) <= 0.0
+	if float(data.get("pheromone", 0.0)) <= 0.0:
+		return true
+	# Нулевой сток гасит тропу только при sources_do_not_restore (решение 3).
+	if int(data.get("stock", 0)) <= 0 and Balance.exploration_sources_do_not_restore:
+		return true
+	return false
 
 
 func _draw() -> void:

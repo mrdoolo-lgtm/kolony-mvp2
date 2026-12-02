@@ -17,6 +17,9 @@ signal trail_created(direction: String, result: String)
 signal ant_died(role: String)
 signal ant_aging(role: String)
 
+# Сбор (M4).
+signal materials_changed
+
 const CMP_EPSILON := 0.0001
 const ROLE_SCOUT := "scout"
 const ROLE_WORKER := "worker"
@@ -42,6 +45,7 @@ const ANT_STATE_TRIP := "trip"
 var elapsed_sec: float = 0.0
 var active_food: float = 0.0
 var reserve_food: float = 0.0
+var materials: int = 0
 var reserve_unlocked: bool = false
 var starving: bool = false
 
@@ -76,6 +80,8 @@ func reset() -> void:
 	elapsed_sec = 0.0
 	active_food = Balance.start_active_food
 	reserve_food = Balance.start_reserve_food
+	materials = 0
+	materials_changed.emit()
 	reserve_unlocked = false
 	starving = false
 	ants.clear()
@@ -360,3 +366,98 @@ func _tick_aging(delta: float) -> void:
 			ant["aging_warned"] = true
 			print("Kolony: ant aging — role=%s age=%.1f, dies in %.1fs" % [role, age, lifespan - age])
 			ant_aging.emit(role)
+
+
+# --- сбор (M4) ---
+
+
+# Назначение idle-рабочего на рейс. Тропы нет — рабочий остаётся в idle.
+func dispatch_worker(ant: Dictionary, now: float) -> void:
+	var trail = _pick_trail()
+	if trail == null:
+		return
+	ant["state"] = ANT_STATE_TRIP
+	ants_changed.emit()
+	ant["trip_trail"] = trail
+	ant["trip_end_sec"] = now + Balance.economy_worker_trip_sec
+	print("Kolony: worker dispatched — dir=%s source=%s stock=%d trip=%.1fs" % [
+		String(trail["position"]), String(trail["source"]),
+		int(trail["stock"]), Balance.economy_worker_trip_sec
+	])
+
+
+# Выбор тропы (решение 4): максимальный феромон среди стоков > 0
+# с ненулевым феромоном.
+func _pick_trail():
+	var best = null
+	var best_pheromone := 0.0
+	for trail in trails:
+		if int(trail.get("stock", 0)) <= 0:
+			continue
+		var pheromone: float = float(trail.get("pheromone", 0.0))
+		if pheromone <= 0.0:
+			continue
+		if best == null or pheromone > best_pheromone:
+			best = trail
+			best_pheromone = pheromone
+	return best
+
+
+# Завершение рейса по таймеру: доставка, если тропа дожила до возврата.
+# Рейс доигрывается всегда, даже если тропа растаяла в пути (решение из чата).
+func finish_worker_trip(ant: Dictionary) -> void:
+	ant["state"] = ANT_STATE_IDLE
+	ants_changed.emit()
+	var trail = ant["trip_trail"]
+	ant["trip_trail"] = null
+	if trail == null:
+		return
+
+	# Сверка по идентичности: тропу уже мог убрать тик феромона.
+	if not _trail_alive(trail):
+		print("Kolony: worker returned to expired trail — no loot")
+		return
+
+	# Проход продлевает феромон без клампа к базовому (решение 2).
+	trail["pheromone"] = float(trail["pheromone"]) + Balance.exploration_worker_prolong_sec
+
+	var source := String(trail.get("source", ""))
+	var stock: int = int(trail.get("stock", 0))
+	if source == "food":
+		var take: int = mini(stock, Balance.economy_food_per_trip)
+		trail["stock"] = stock - take
+		add_food(take)
+		print("Kolony: delivery food=%d trail_stock=%d active_food=%.1f" % [
+			take, trail["stock"], active_food
+		])
+	elif source == "materials":
+		var take: int = mini(stock, Balance.economy_materials_per_trip)
+		trail["stock"] = stock - take
+		add_materials(take)
+		print("Kolony: delivery materials=%d trail_stock=%d materials=%d" % [
+			take, trail["stock"], materials
+		])
+
+	if int(trail["stock"]) <= 0 and Balance.exploration_sources_do_not_restore:
+		print("Kolony: source exhausted at dir=%s — trail will fade" % String(trail["position"]))
+
+
+func _trail_alive(trail) -> bool:
+	for candidate in trails:
+		if is_same(candidate, trail):
+			return true
+	return false
+
+
+func add_food(amount: int) -> void:
+	if amount <= 0:
+		return
+	active_food += amount
+	food_changed.emit()
+
+
+func add_materials(amount: int) -> void:
+	if amount <= 0:
+		return
+	materials += amount
+	materials_changed.emit()

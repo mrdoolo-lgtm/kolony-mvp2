@@ -126,6 +126,7 @@ func _process(delta: float) -> void:
 	_tick_upkeep(delta)
 	_tick_starvation(delta)
 	_tick_trails(delta)
+	_tick_workers()
 
 
 # Раз в UPKEEP_PERIOD_SEC: списываем еду на матку и всех муравьёв.
@@ -258,3 +259,22 @@ func _remove_trail_data(target: Dictionary) -> void:
 		if is_same(Gamestate.trails[i], target):
 			Gamestate.trails.remove_at(i)
 			return
+
+
+# --- M4: сбор рабочими ---
+
+
+# idle-рабочие назначаются на рейс, рейсы по таймеру завершаются доставкой.
+# Проверка роли/состояния — здесь, на стороне вызывающего.
+# Обратный проход — индексация устойчива к удалению муравьёв из массива.
+func _tick_workers() -> void:
+	var ants: Array[Dictionary] = Gamestate.ants
+	for i in range(ants.size() - 1, -1, -1):
+		var ant: Dictionary = ants[i]
+		if String(ant["role"]) != Gamestate.ROLE_WORKER:
+			continue
+		if String(ant["state"]) == Gamestate.ANT_STATE_IDLE:
+			Gamestate.dispatch_worker(ant, Gamestate.elapsed_sec)
+		elif String(ant["state"]) == Gamestate.ANT_STATE_TRIP:
+			if Gamestate.elapsed_sec >= float(ant["trip_end_sec"]):
+				Gamestate.finish_worker_trip(ant)
