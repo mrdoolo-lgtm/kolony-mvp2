@@ -17,6 +17,10 @@ signal trail_created(direction: String, result: String)
 signal ant_died(role: String)
 signal ant_aging(role: String)
 
+# Инкубация и финал (M5).
+signal incubation_changed
+signal colony_died(reason: String)
+
 # Сбор (M4).
 signal materials_changed
 
@@ -67,6 +71,15 @@ var cooldown_until_sec: float = 0.0
 # { "position": String, "source": String, "pheromone": float, "stock": int }
 var trails: Array[Dictionary] = []
 
+# --- инкубация (M5) ---
+# Яйцо = { "role": String, "ready_at": float } — созревание по elapsed_sec.
+var incubating: Array[Dictionary] = []
+
+# --- game over (M5) ---
+var game_over: bool = false
+var game_over_reason: String = ""
+var final_score_sec: float = 0.0
+
 # --- гарантия «из 4 разведок минимум одна не пусто» ---
 # Счётчик пустых подряд; при >= 3 исключаем «пусто» из пула.
 var empty_streak: int = 0
@@ -100,10 +113,20 @@ func reset() -> void:
 	trails.clear()
 	empty_streak = 0
 
+	# Инкубация и финал (M5).
+	incubating.clear()
+	game_over = false
+	game_over_reason = ""
+	final_score_sec = 0.0
+	incubation_changed.emit()
+
 
 func _process(delta: float) -> void:
+	if game_over:
+		return
 	elapsed_sec += delta
 	_tick_aging(delta)
+	_tick_incubation()
 
 	# Резерв открывается по времени; на прокорм он тратится и до разблокировки.
 	if not reserve_unlocked and elapsed_sec >= Balance.reserve_unlock_sec:
@@ -118,6 +141,8 @@ func _process(delta: float) -> void:
 	if cooldown_until_sec > 0.0 and elapsed_sec >= cooldown_until_sec:
 		cooldown_until_sec = 0.0
 
+	_check_game_over()
+
 
 # Стартовый состав из balance.json, возраст рассредоточен по start_ages_sec.
 func _spawn_start_ants() -> void:
@@ -130,16 +155,21 @@ func _spawn_start_ants() -> void:
 			var age: float = 0.0
 			if not ages.is_empty():
 				age = float(ages[age_index % ages.size()])
-			ants.append({
-				"role": role,
-				"age_sec": age,
-				"hp": float(Balance.hp_per_role.get(role, 0.0)),
-				"state": ANT_STATE_IDLE,
-				"trip_trail": null,
-				"trip_end_sec": 0.0,
-				"aging_warned": false,
-			})
+			ants.append(_make_ant(role, age))
 			age_index += 1
+
+
+# Муравей по роли и возрасту — общая конструкция для старта и инкубации.
+func _make_ant(role: String, age: float) -> Dictionary:
+	return {
+		"role": role,
+		"age_sec": age,
+		"hp": float(Balance.hp_per_role.get(role, 0.0)),
+		"state": ANT_STATE_IDLE,
+		"trip_trail": null,
+		"trip_end_sec": 0.0,
+		"aging_warned": false,
+	}
 
 
 # Суммарный расход еды за один период прокорма: матка + все муравьи.
@@ -461,3 +491,79 @@ func add_materials(amount: int) -> void:
 		return
 	materials += amount
 	materials_changed.emit()
+
+
+# --- инкубация (M5) ---
+
+
+# Запрос на вылупление count муравьёв роли. Отказ — false и print с причиной.
+# Еда списывается сразу (активная, затем резерв — как в upkeep).
+func request_incubation(role: String, count: int) -> bool:
+	if game_over:
+		print("Kolony: incubation refused — colony is dead")
+		return false
+	if not ROLES.has(role):
+		print("Kolony: incubation refused — unknown role=%s" % role)
+		return false
+	if count < 1 or count > Balance.incubation_max_queue:
+		print("Kolony: incubation refused — count=%d outside 1..%d" % [
+			count, Balance.incubation_max_queue
+		])
+		return false
+	if ants.size() + incubating.size() + count > Balance.ant_limit:
+		print("Kolony: incubation refused — ant_limit %d (alive=%d maturing=%d request=%d)" % [
+			Balance.ant_limit, ants.size(), incubating.size(), count
+		])
+		return false
+
+	var cost: int = int(Balance.hatch_cost.get(role, 0)) * count
+	if not can_pay(cost):
+		print("Kolony: incubation refused — need %d food, active=%.1f reserve=%.1f" % [
+			cost, active_food, reserve_food
+		])
+		return false
+
+	consume_food(cost)
+	for i in range(count):
+		incubating.append({
+			"role": role,
+			"ready_at": elapsed_sec + Balance.incubation_mature_sec,
+		})
+	print("Kolony: incubation queued — role=%s count=%d cost=%d mature=%.0fs" % [
+		role, count, cost, Balance.incubation_mature_sec
+	])
+	incubation_changed.emit()
+	return true
+
+
+# Созревание по таймеру: обратный проход — удаление не сдвигает индексы.
+func _tick_incubation() -> void:
+	if incubating.is_empty():
+		return
+	for i in range(incubating.size() - 1, -1, -1):
+		var egg: Dictionary = incubating[i]
+		if elapsed_sec < float(egg["ready_at"]):
+			continue
+		incubating.remove_at(i)
+		var ant: Dictionary = _make_ant(String(egg["role"]), 0.0)
+		ants.append(ant)
+		print("Kolony: ant hatched — role=%s colony=%d" % [String(ant["role"]), ants.size()])
+		ants_changed.emit()
+	incubation_changed.emit()
+
+
+# --- game over (M5) ---
+
+
+# Смерть колонии: ни живых, ни зреющих. Голод — не мгновенная смерть:
+# он сжигает колонию через сбросы (M2), далее срабатывает это условие.
+func _check_game_over() -> void:
+	if game_over:
+		return
+	if not ants.is_empty() or not incubating.is_empty():
+		return
+	game_over = true
+	game_over_reason = "colony_empty"
+	final_score_sec = elapsed_sec
+	print("Kolony: GAME OVER — reason=%s score=%.1fs" % [game_over_reason, final_score_sec])
+	colony_died.emit(game_over_reason)

@@ -201,6 +201,32 @@ var hint_before_death_sec: float:
 		return float(_section("ui").get("hint_before_death_sec", 0.0))
 
 
+# --- инкубация (M5) ---
+
+# Стоимость яйца по роли: { "scout": 1, "worker": 2, "soldier": 3 }.
+var hatch_cost: Dictionary:
+	get:
+		return _section("hatch_cost")
+
+
+# Лимит колонии: живые + зреющие.
+var ant_limit: int:
+	get:
+		return int(_section("start").get("ant_limit", 0))
+
+
+# Секунды созревания яйца.
+var incubation_mature_sec: float:
+	get:
+		return float(_section("incubation").get("mature_sec", 0.0))
+
+
+# Максимум яиц в одном запросе инкубации.
+var incubation_max_queue: int:
+	get:
+		return int(_section("incubation").get("max_queue", 0))
+
+
 func _section(section_name: String) -> Dictionary:
 	var raw: Variant = data.get(section_name)
 	if raw is Dictionary:
