@@ -33,6 +33,16 @@ const ROLE_NAMES := {
 }
 const AGING_WARNING := "Старение: %s скоро умрёт"
 
+# Инкубация (M5). «Не хватает еды на вылуп» — точная формулировка из ТЗ, раздел 7.
+const HATCH_TITLE := "Инкубация"
+const HATCH_COUNT := "×%d"
+const HATCH_INFO := "Стоимость: %d еды · Созревание: %d сек"
+const HATCH_ORDER_BUTTON := "Заказать вылуп"
+const HATCH_STATUS := "Зреет: %d · Свободно: %d из %d"
+const HATCH_NOT_ENOUGH_FOOD := "Не хватает еды на вылуп"
+const HATCH_REFUSED_LIMIT := "Лимит колонии достигнут"
+const HATCH_REFUSED_DEAD := "Колония мертва"
+
 
 static func format_seconds(total_seconds: int) -> String:
 	@warning_ignore("integer_division")

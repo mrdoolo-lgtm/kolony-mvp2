@@ -28,6 +28,13 @@ var _explore_status_label: Label
 var _aging_label: Label
 var _aging_timer: float = 0.0
 
+# Инкубация (M5): панель заказа вылупа, актуальность — по incubation_changed.
+var _hatch_role_option: OptionButton
+var _hatch_count_option: OptionButton
+var _hatch_info_label: Label
+var _hatch_order_button: Button
+var _hatch_status_label: Label
+
 
 func _ready() -> void:
 	layer = 10
@@ -90,6 +97,7 @@ func _build_ui() -> void:
 	vbox.add_child(_reset_button)
 
 	_build_exploration_panel()
+	_build_incubation_panel()
 
 
 # Панель разведки — справа сверху, сетка 2×2 по направлениям.
@@ -165,12 +173,14 @@ func _bind_state() -> void:
 	Gamestate.ants_changed.connect(_refresh_ants)
 	Gamestate.materials_changed.connect(_refresh_materials)
 	Gamestate.ant_aging.connect(_on_ant_aging)
+	Gamestate.incubation_changed.connect(_refresh_incubation)
 
 
 func _refresh_all() -> void:
 	_refresh_food()
 	_refresh_ants()
 	_refresh_materials()
+	_refresh_incubation()
 	_update_reserve_lock_label()
 	_on_starving_changed(Gamestate.starving)
 	_update_time_label()
@@ -289,3 +299,94 @@ func _update_aging_hint(delta: float) -> void:
 	if _aging_timer <= 0.0:
 		_aging_timer = 0.0
 		_aging_label.text = ""
+
+
+# --- инкубация (M5) ---
+
+
+# Панель слева снизу. Все числа (стоимость, созревание, лимит, размер очереди) —
+# из Balance, порядок и названия ролей — из Gamestate.ROLES / Texts.ROLE_NAMES.
+func _build_incubation_panel() -> void:
+	var panel := PanelContainer.new()
+	panel.anchor_left = 0.0
+	panel.anchor_right = 0.0
+	panel.anchor_top = 1.0
+	panel.anchor_bottom = 1.0
+	panel.offset_left = UI_MARGIN
+	panel.offset_top = -UI_MARGIN
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", int(PANEL_GAP))
+	panel.add_child(vbox)
+
+	vbox.add_child(_make_label(Texts.HATCH_TITLE))
+
+	_hatch_role_option = OptionButton.new()
+	for role in Gamestate.ROLES:
+		_hatch_role_option.add_item(String(Texts.ROLE_NAMES.get(role, role)))
+	_hatch_role_option.selected = 0
+	_hatch_role_option.item_selected.connect(_on_hatch_role_selected)
+	vbox.add_child(_hatch_role_option)
+
+	_hatch_count_option = OptionButton.new()
+	for count in range(1, Balance.incubation_max_queue + 1):
+		_hatch_count_option.add_item(Texts.HATCH_COUNT % count, count)
+	_hatch_count_option.selected = 0
+	vbox.add_child(_hatch_count_option)
+
+	_hatch_info_label = _make_label("")
+	vbox.add_child(_hatch_info_label)
+
+	_hatch_order_button = Button.new()
+	_hatch_order_button.text = Texts.HATCH_ORDER_BUTTON
+	_hatch_order_button.pressed.connect(_on_hatch_pressed)
+	vbox.add_child(_hatch_order_button)
+
+	_hatch_status_label = _make_label("")
+	vbox.add_child(_hatch_status_label)
+
+
+func _on_hatch_role_selected(_index: int) -> void:
+	_update_hatch_info()
+
+
+# Стоимость выбранной роли и срок созревания — из Balance, не из литералов.
+func _update_hatch_info() -> void:
+	var cost: int = int(Balance.hatch_cost.get(_selected_hatch_role(), 0))
+	_hatch_info_label.text = Texts.HATCH_INFO % [cost, int(Balance.incubation_mature_sec)]
+
+
+func _selected_hatch_role() -> String:
+	var index: int = _hatch_role_option.selected
+	if index < 0 or index >= Gamestate.ROLES.size():
+		return ""
+	return String(Gamestate.ROLES[index])
+
+
+func _selected_hatch_count() -> int:
+	return maxi(_hatch_count_option.get_item_id(_hatch_count_option.selected), 1)
+
+
+# Порядок причин отказа — как в request_incubation: смерть, лимит, еда.
+# При успехе статус перерисует incubation_changed.
+func _on_hatch_pressed() -> void:
+	if Gamestate.request_incubation(_selected_hatch_role(), _selected_hatch_count()):
+		return
+	var count: int = _selected_hatch_count()
+	if Gamestate.game_over:
+		_hatch_status_label.text = Texts.HATCH_REFUSED_DEAD
+	elif Gamestate.ants.size() + Gamestate.incubating.size() + count > Balance.ant_limit:
+		_hatch_status_label.text = Texts.HATCH_REFUSED_LIMIT
+	else:
+		_hatch_status_label.text = Texts.HATCH_NOT_ENOUGH_FOOD
+
+
+# Зреющие и свободные слоты; заказ недоступен при мёртвой колонии
+# и когда свободных слотов меньше выбранного количества.
+func _refresh_incubation() -> void:
+	var free: int = Balance.ant_limit - Gamestate.ants.size() - Gamestate.incubating.size()
+	_hatch_status_label.text = Texts.HATCH_STATUS % [Gamestate.incubating.size(), free, Balance.ant_limit]
+	_update_hatch_info()
+	_hatch_order_button.disabled = Gamestate.game_over or free < _selected_hatch_count()
