@@ -24,6 +24,15 @@ const DIRECTION_NAMES := {
 	"west": "Запад",
 }
 
+# Сбор и старение (M4). Ключи ROLE_NAMES совпадают с Gamestate.ROLE_*.
+const MATERIALS_LABEL := "Материалы"
+const ROLE_NAMES := {
+	"scout": "Разведчик",
+	"worker": "Рабочий",
+	"soldier": "Солдат",
+}
+const AGING_WARNING := "Старение: %s скоро умрёт"
+
 
 static func format_seconds(total_seconds: int) -> String:
 	@warning_ignore("integer_division")

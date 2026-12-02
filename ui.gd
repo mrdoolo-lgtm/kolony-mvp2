@@ -14,6 +14,7 @@ var _reserve_bar: ProgressBar
 var _active_label: Label
 var _reserve_label: Label
 var _reserve_lock_label: Label
+var _materials_label: Label
 var _time_label: Label
 var _ants_label: Label
 var _reset_button: Button
@@ -22,6 +23,10 @@ var _pulse_time: float = 0.0
 # Разведка (M3): кнопки по направлениям и подпись статуса.
 var _explore_buttons: Dictionary = {}
 var _explore_status_label: Label
+
+# Старение (M4): подсказка живёт по таймеру, окно — из Balance.
+var _aging_label: Label
+var _aging_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -36,6 +41,7 @@ func _process(delta: float) -> void:
 	_update_reserve_lock_label()
 	_update_reset_button_pulse(delta)
 	_update_exploration_ui()
+	_update_aging_hint(delta)
 
 
 func _build_ui() -> void:
@@ -54,6 +60,10 @@ func _build_ui() -> void:
 	_ants_label = _make_label(Texts.ANTS_LABEL)
 	vbox.add_child(_ants_label)
 
+	# Подсказка старения — под счётчиком муравьёв: текст пустой до сигнала.
+	_aging_label = _make_label("")
+	vbox.add_child(_aging_label)
+
 	_active_label = _make_label(Texts.ACTIVE_FOOD_LABEL)
 	vbox.add_child(_active_label)
 	_active_bar = _make_bar(Color(0.35, 0.75, 0.35))
@@ -66,6 +76,11 @@ func _build_ui() -> void:
 
 	_reserve_lock_label = _make_label("")
 	vbox.add_child(_reserve_lock_label)
+
+	# Материалы — счётчик после блока резервной еды, без шкалы:
+	# потребление материалов вне MVP.
+	_materials_label = _make_label(Texts.MATERIALS_LABEL)
+	vbox.add_child(_materials_label)
 
 	_reset_button = Button.new()
 	_reset_button.text = Texts.STARVATION_RESET_BUTTON
@@ -148,11 +163,14 @@ func _bind_state() -> void:
 	Gamestate.reserve_unlocked_changed.connect(_update_reserve_lock_label)
 	Gamestate.starving_changed.connect(_on_starving_changed)
 	Gamestate.ants_changed.connect(_refresh_ants)
+	Gamestate.materials_changed.connect(_refresh_materials)
+	Gamestate.ant_aging.connect(_on_ant_aging)
 
 
 func _refresh_all() -> void:
 	_refresh_food()
 	_refresh_ants()
+	_refresh_materials()
 	_update_reserve_lock_label()
 	_on_starving_changed(Gamestate.starving)
 	_update_time_label()
@@ -177,6 +195,11 @@ func _refresh_food() -> void:
 
 func _refresh_ants() -> void:
 	_ants_label.text = "%s: %d" % [Texts.ANTS_LABEL, Gamestate.ants.size()]
+
+
+# Формат «Материалы: %d» — целочисленный счётчик, шкала не нужна.
+func _refresh_materials() -> void:
+	_materials_label.text = "%s: %d" % [Texts.MATERIALS_LABEL, Gamestate.materials]
 
 
 func _update_time_label() -> void:
@@ -244,3 +267,25 @@ func _update_exploration_ui() -> void:
 		_explore_status_label.text = Texts.EXPLORATION_COOLDOWN % int(ceilf(cooldown_left))
 	else:
 		_explore_status_label.text = Texts.EXPLORATION_READY
+
+
+# --- старение (M4) ---
+
+
+# ant_aging сыпется за Balance.hint_before_death_sec до lifespan,
+# поэтому окно показа = ровно это число: от сигнала до фактической смерти.
+func _on_ant_aging(role: String) -> void:
+	_aging_timer = Balance.hint_before_death_sec
+	_aging_label.text = Texts.AGING_WARNING % String(Texts.ROLE_NAMES.get(role, role))
+
+
+# Гашение по таймеру, а не по ants_changed: с M4 шаг 3 ants_changed
+# эмитится на каждом назначении и завершении рейса рабочего и гасил бы
+# подсказку ложно. Таймер уже есть в _process — вариант проще.
+func _update_aging_hint(delta: float) -> void:
+	if _aging_timer <= 0.0:
+		return
+	_aging_timer -= delta
+	if _aging_timer <= 0.0:
+		_aging_timer = 0.0
+		_aging_label.text = ""
