@@ -123,6 +123,9 @@ func _highlight_entrance(gs: int) -> void:
 
 
 func _process(delta: float) -> void:
+	# Колония мертва: апкип/голод/тропы/рабочие замирают до рестарта.
+	if Gamestate.game_over:
+		return
 	_tick_upkeep(delta)
 	_tick_starvation(delta)
 	_tick_trails(delta)

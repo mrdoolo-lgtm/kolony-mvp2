@@ -43,6 +43,13 @@ const HATCH_NOT_ENOUGH_FOOD := "Не хватает еды на вылуп"
 const HATCH_REFUSED_LIMIT := "Лимит колонии достигнут"
 const HATCH_REFUSED_DEAD := "Колония мертва"
 
+# Финал и подсказка разведчика (M5 шаг 5.3).
+# GAME_OVER_LABEL — формулировка из ТЗ, раздел 7.
+const GAME_OVER_LABEL := "Колония продержалась %d сек. Причина: %s"
+const GAME_OVER_REASON_COLONY_EMPTY := "колония потеряна"
+const RESTART_BUTTON := "Заново"
+const SCOUT_HINT := "Закажи разведчика"
+
 
 static func format_seconds(total_seconds: int) -> String:
 	@warning_ignore("integer_division")

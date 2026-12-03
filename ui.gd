@@ -35,6 +35,13 @@ var _hatch_info_label: Label
 var _hatch_order_button: Button
 var _hatch_status_label: Label
 
+# Финал (M5 шаг 5.3): оверлей поверх всего HUD, флаг останавливает тики HUD.
+var _game_over: bool = false
+var _game_over_overlay: PanelContainer
+
+# Подсветка «закажи разведчика» (M5 шаг 5.3).
+var _scout_hint_label: Label
+
 
 func _ready() -> void:
 	layer = 10
@@ -44,6 +51,9 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	# Колония мертва: таймеры HUD стоят, на экране — оверлей финала.
+	if _game_over:
+		return
 	_update_time_label()
 	_update_reserve_lock_label()
 	_update_reset_button_pulse(delta)
@@ -174,6 +184,8 @@ func _bind_state() -> void:
 	Gamestate.materials_changed.connect(_refresh_materials)
 	Gamestate.ant_aging.connect(_on_ant_aging)
 	Gamestate.incubation_changed.connect(_refresh_incubation)
+	Gamestate.colony_died.connect(_on_colony_died)
+	Gamestate.ants_changed.connect(_update_scout_hint)
 
 
 func _refresh_all() -> void:
@@ -184,6 +196,7 @@ func _refresh_all() -> void:
 	_update_reserve_lock_label()
 	_on_starving_changed(Gamestate.starving)
 	_update_time_label()
+	_update_scout_hint()
 
 
 # Максимум шкалы — стартовое значение из balance.json (потолок для M2).
@@ -347,6 +360,10 @@ func _build_incubation_panel() -> void:
 	_hatch_status_label = _make_label("")
 	vbox.add_child(_hatch_status_label)
 
+	# Подсветка «закажи разведчика»: пуста до появления условия.
+	_scout_hint_label = _make_label("")
+	vbox.add_child(_scout_hint_label)
+
 
 func _on_hatch_role_selected(_index: int) -> void:
 	_update_hatch_info()
@@ -373,6 +390,9 @@ func _selected_hatch_count() -> int:
 # При успехе статус перерисует incubation_changed.
 func _on_hatch_pressed() -> void:
 	if Gamestate.request_incubation(_selected_hatch_role(), _selected_hatch_count()):
+		# Подсказка гаснет по успешному заказу; при отказе остаётся видимой.
+		if _selected_hatch_role() == Gamestate.ROLE_SCOUT:
+			_scout_hint_label.text = ""
 		return
 	var count: int = _selected_hatch_count()
 	if Gamestate.game_over:
@@ -390,3 +410,88 @@ func _refresh_incubation() -> void:
 	_hatch_status_label.text = Texts.HATCH_STATUS % [Gamestate.incubating.size(), free, Balance.ant_limit]
 	_update_hatch_info()
 	_hatch_order_button.disabled = Gamestate.game_over or free < _selected_hatch_count()
+	_update_scout_hint()
+
+
+# --- подсветка «закажи разведчика» (M5 шаг 5.3) ---
+
+
+# Условие: самому старому живому >= incubation.scout_hint_age_sec из balance.json
+# и живых разведчиков нет. Зреющий разведчик тоже гасит подсказку — иначе она
+# вспыхнула бы снова на incubation_changed сразу после заказа.
+func _update_scout_hint() -> void:
+	if _scout_hint_label == null:
+		return
+	var raw: Variant = Balance.data.get("incubation", {}).get("scout_hint_age_sec")
+	if raw == null:
+		push_warning("UI: incubation.scout_hint_age_sec отсутствует в balance.json")
+		_scout_hint_label.text = ""
+		return
+	var hint_age: float = float(raw)
+
+	var oldest: float = 0.0
+	var scouts_alive: int = 0
+	for ant in Gamestate.ants:
+		var age: float = float(ant["age_sec"])
+		if age > oldest:
+			oldest = age
+		if String(ant["role"]) == Gamestate.ROLE_SCOUT:
+			scouts_alive += 1
+
+	var scouts_growing: int = 0
+	for egg in Gamestate.incubating:
+		if String(egg["role"]) == Gamestate.ROLE_SCOUT:
+			scouts_growing += 1
+
+	if scouts_alive == 0 and scouts_growing == 0 and oldest >= hint_age:
+		_scout_hint_label.text = Texts.SCOUT_HINT
+	else:
+		_scout_hint_label.text = ""
+
+
+# --- финал (M5 шаг 5.3) ---
+
+
+# Оверлей — последний ребёнок слоя, поэтому рисуется поверх всех панелей HUD
+# и перехватывает мышь: кнопки инкубации и разведки под ним недоступны.
+func _on_colony_died(reason: String) -> void:
+	_game_over = true
+
+	_game_over_overlay = PanelContainer.new()
+	_game_over_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var background := StyleBoxFlat.new()
+	background.bg_color = Color(0.0, 0.0, 0.0, 0.78)
+	_game_over_overlay.add_theme_stylebox_override("panel", background)
+	add_child(_game_over_overlay)
+
+	var vbox := VBoxContainer.new()
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_theme_constant_override("separation", int(PANEL_GAP * 2.0))
+	_game_over_overlay.add_child(vbox)
+
+	var title := _make_label(Texts.GAME_OVER_LABEL % [int(Gamestate.final_score_sec), _reason_text(reason)])
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vbox.add_child(title)
+
+	var restart := Button.new()
+	restart.text = Texts.RESTART_BUTTON
+	restart.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	restart.pressed.connect(_on_restart_pressed)
+	vbox.add_child(restart)
+
+
+# Причина из Gamestate — технический ключ; игровую формулировку даёт Texts.
+func _reason_text(reason: String) -> String:
+	match reason:
+		"colony_empty":
+			return Texts.GAME_OVER_REASON_COLONY_EMPTY
+		_:
+			return reason
+
+
+# Полный reset — по конвенции autoload: reload_current_scene его не вызывает,
+# Gamestate между перезагрузками сцены живёт.
+func _on_restart_pressed() -> void:
+	Gamestate.reset()
+	get_tree().reload_current_scene()
