@@ -6,15 +6,14 @@ signal food_changed
 signal reserve_unlocked_changed
 signal starving_changed(is_starving: bool)
 signal ants_changed
-signal ant_removed(role: String)
 
 # Разведка (M3).
 signal exploration_started(direction: String)
 signal exploration_completed(result: String, direction: String)
 signal trail_created(direction: String, result: String)
 
-# Старение (M4). ant_died — смерть от возраста; ant_removed — сброс при голоде.
-signal ant_died(role: String)
+# Единая смерть муравья: cause = "old_age" (старение) / "starvation" (голод).
+signal ant_died(role: String, cause: String, age: float)
 signal ant_aging(role: String)
 
 # Инкубация и финал (M5).
@@ -53,10 +52,14 @@ var materials: int = 0
 var reserve_unlocked: bool = false
 var starving: bool = false
 
-# Муравей = { "role": String, "age_sec": float, "hp": float,
+# Муравей = { "id": int, "role": String, "age_sec": float, "hp": float,
 #             "state": "idle"/"trip", "trip_trail": Dictionary|null,
 #             "trip_end_sec": float, "aging_warned": bool }.
 var ants: Array[Dictionary] = []
+
+# Монотонный внутри раунда счётчик id: смерти не откатывают, reset() обнуляет
+# (дубликаты id между раундами допустимы, решено в чате).
+var _next_ant_id: int = 1
 
 # --- состояние разведки ---
 # is_exploring == true: разведчик в рейсе, возвращение на trip_end_sec.
@@ -98,6 +101,7 @@ func reset() -> void:
 	reserve_unlocked = false
 	starving = false
 	ants.clear()
+	_next_ant_id = 1
 	_spawn_start_ants()
 	food_changed.emit()
 	reserve_unlocked_changed.emit()
@@ -161,7 +165,8 @@ func _spawn_start_ants() -> void:
 
 # Муравей по роли и возрасту — общая конструкция для старта и инкубации.
 func _make_ant(role: String, age: float) -> Dictionary:
-	return {
+	var ant := {
+		"id": _next_ant_id,
 		"role": role,
 		"age_sec": age,
 		"hp": float(Balance.hp_per_role.get(role, 0.0)),
@@ -170,6 +175,8 @@ func _make_ant(role: String, age: float) -> Dictionary:
 		"trip_end_sec": 0.0,
 		"aging_warned": false,
 	}
+	_next_ant_id += 1
+	return ant
 
 
 # Суммарный расход еды за один период прокорма: матка + все муравьи.
@@ -225,12 +232,15 @@ func pick_most_expensive_ant() -> int:
 	return candidates[randi_range(0, candidates.size() - 1)]
 
 
+# Сброс при голоде. Смерть — единым сигналом/форматом лога, как старость.
 func remove_ant(index: int) -> void:
 	if index < 0 or index >= ants.size():
 		return
 	var role := String(ants[index]["role"])
+	var age: float = float(ants[index]["age_sec"])
 	ants.remove_at(index)
-	ant_removed.emit(role)
+	print("Kolony: ant died — role=%s cause=starvation age=%.1f" % [role, age])
+	ant_died.emit(role, "starvation", age)
 	ants_changed.emit()
 
 
@@ -386,8 +396,8 @@ func _tick_aging(delta: float) -> void:
 
 		if age >= lifespan:
 			ants.remove_at(i)
-			print("Kolony: ant died of old age — role=%s age=%.1f" % [role, age])
-			ant_died.emit(role)
+			print("Kolony: ant died — role=%s cause=old_age age=%.1f" % [role, age])
+			ant_died.emit(role, "old_age", age)
 			ants_changed.emit()
 			continue
 
@@ -549,7 +559,9 @@ func _tick_incubation() -> void:
 		incubating.remove_at(i)
 		var ant: Dictionary = _make_ant(String(egg["role"]), 0.0)
 		ants.append(ant)
-		print("Kolony: ant hatched — role=%s colony=%d" % [String(ant["role"]), ants.size()])
+		print("Kolony: ant hatched — role=%s id=%d colony=%d" % [
+			String(ant["role"]), int(ant["id"]), ants.size()
+		])
 		ants_changed.emit()
 	incubation_changed.emit()
 
